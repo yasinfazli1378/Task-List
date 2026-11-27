@@ -28,3 +28,30 @@ Entries are appended in order and not rewritten afterwards.
   to `devDependencies` by hand.
 - TypeScript 6 didn't pick up `@types/jest` automatically, so `tsc` failed on `it`/`expect`.
   Fixed with `"types": ["jest"]` in tsconfig.
+
+## 2. Fenwick tree
+
+**Done**
+- `src/layout/FenwickTree.ts`: O(n) build, O(log n) `set`, `prefixSum` and `indexAt(y)`.
+  `indexAt` walks the tree top-down instead of binary searching over `prefixSum`
+  (O(log n) instead of O(log² n)).
+- 4 tests against a naive O(n) implementation: random sizes (1 to 1000), mixed
+  integer/fractional heights, row-boundary cases, and offsets past the end.
+
+**Benchmark** (`npm run bench`, Node/Jest on desktop, not a phone; 50k rows,
+10k ops of one height change + one lookup)
+
+| | run 1 | run 2 | run 3 | run 4 |
+|---|---|---|---|---|
+| Fenwick tree | 27 ms | 25 ms | 21 ms | 29 ms |
+| Prefix array (patch i..end) | 574 ms | 578 ms | 534 ms | 592 ms |
+
+- About 20–25× faster. In frame-budget terms: if ~100 rows measure in one frame, the
+  prefix array costs ~5.7 ms of a 16 ms frame, the Fenwick tree ~0.25 ms. Build time is
+  the same for both (3–4 ms for 50k), so a rebuild on prepend is fine.
+- The timer in the jest-expo environment only gives whole milliseconds, so these numbers
+  are rough. They're good enough to compare the two approaches, not for absolute timings.
+
+**Open risk**
+- `set` applies deltas, so floating-point error can build up over many updates. Not seen
+  in tests (6-digit precision held). If it shows up, rebuilding the tree occasionally would fix it.

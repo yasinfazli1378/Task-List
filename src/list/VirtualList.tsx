@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import {
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -16,6 +16,8 @@ import { Row } from './Row';
 import { stats } from './stats';
 
 const MAX_MOUNTED = 100;
+/** Within this distance of the top, a prepend shows the new items instead of anchoring. */
+const AT_TOP_PX = 1;
 
 interface Props {
   store: ItemStore;
@@ -33,6 +35,7 @@ export function VirtualList({ store, layout }: Props) {
   const scrollY = useRef(0);
   const viewportH = useRef(0);
   const pendingShift = useRef(0);
+  const scrollAfterCommit = useRef(false);
   const [range, setRange] = useState<Range>({ first: 0, last: -1 });
   // Re-render when layout changes (measurements, prepend) so spacers are recomputed.
   const [, forceRender] = useReducer((x: number) => x + 1, 0);
@@ -53,12 +56,32 @@ export function VirtualList({ store, layout }: Props) {
 
   useEffect(
     () =>
-      layout.subscribe(() => {
+      layout.subscribe((kind) => {
+        if (kind === 'order') {
+          // Prepend. Away from the top, follow the anchor row so the visible content stays
+          // put. At the top, stay at 0 so the new items become visible.
+          if (scrollY.current > AT_TOP_PX) {
+            scrollY.current += layout.lastOrderShift.dy;
+            stats.scrollY = scrollY.current;
+            scrollAfterCommit.current = true;
+          }
+          layout.anchorIndex = layout.indexAt(scrollY.current);
+        }
         forceRender();
         updateRange();
       }),
     [layout, updateRange],
   );
+
+  // The prepend scroll must happen after the new spacer is committed, not before; otherwise
+  // the old content would be scrolled for a frame. Layout effects run after the commit and,
+  // on web, before paint.
+  useLayoutEffect(() => {
+    if (!scrollAfterCommit.current) return;
+    scrollAfterCommit.current = false;
+    stats.anchorCorrections++;
+    scrollRef.current?.scrollTo({ y: scrollY.current, animated: false });
+  });
 
   // Scroll anchoring: rows above the first visible row changed height, so the visible
   // content moved by dy. Scroll by the same amount to put it back. Several rows usually

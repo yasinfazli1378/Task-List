@@ -73,8 +73,14 @@ export class ItemStore {
 
   /** Simulated live update. Sometimes changes body length, so height can change too. */
   updateRandom(): number {
+    const id = this.order[Math.floor(this.updateRng() * this.order.length)];
+    this.update(id);
+    return id;
+  }
+
+  /** Replaces one item with a new version (new value, sometimes a new body). */
+  update(id: number): void {
     const r = this.updateRng;
-    const id = this.order[Math.floor(r() * this.order.length)];
     const old = this.getItem(id);
     const next: Item = { ...old, value: Math.floor(r() * 1000), version: old.version + 1 };
     if (r() < 0.3) {
@@ -83,7 +89,6 @@ export class ItemStore {
     }
     this.items.set(id, next);
     this.emitItem(id);
-    return id;
   }
 
   /** Inserts `count` new items at the top. Returns their ids. */

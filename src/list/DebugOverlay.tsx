@@ -2,7 +2,17 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { LayoutModel } from '../layout/LayoutModel';
 import { ItemStore } from '../store/ItemStore';
+import { colors } from '../theme';
 import { stats } from './stats';
+
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.value}>{value}</Text>
+      <Text style={styles.label}>{label}</Text>
+    </View>
+  );
+}
 
 /** Polls the counters 4x per second. Its own renders don't touch the list. */
 export function DebugOverlay({ store, layout }: { store: ItemStore; layout: LayoutModel }) {
@@ -12,24 +22,36 @@ export function DebugOverlay({ store, layout }: { store: ItemStore; layout: Layo
     return () => clearInterval(t);
   }, []);
 
+  const reRenders = stats.rowRenders - stats.mountsTotal;
   return (
-    <View style={styles.box} pointerEvents="none">
-      <Text style={styles.text}>
-        mounted {stats.mounted} (max {stats.maxMounted}) · range {stats.first}–{stats.last}
-      </Text>
-      <Text style={styles.text}>
-        scrollY {Math.round(stats.scrollY)} / {Math.round(layout.totalHeight)} · items{' '}
-        {store.length} · measured {layout.measuredCount}
-      </Text>
-      <Text style={styles.text}>
-        renders: list {stats.listRenders} · rows {stats.rowRenders} · anchor fixes{' '}
-        {stats.anchorCorrections}
-      </Text>
+    <View style={styles.bar} pointerEvents="none">
+      <Stat label="mounted" value={`${stats.mounted} / max ${stats.maxMounted}`} />
+      <Stat label="range" value={`${stats.first}–${stats.last}`} />
+      <Stat label="items" value={store.length.toLocaleString()} />
+      <Stat label="measured" value={layout.measuredCount} />
+      <Stat label="updates (on screen)" value={`${stats.updates} (${stats.updatesMounted})`} />
+      <Stat label="row re-renders" value={reRenders} />
+      <Stat label="anchor fixes" value={stats.anchorCorrections} />
+      <Stat label="list renders" value={stats.listRenders} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: { backgroundColor: '#111', paddingHorizontal: 12, paddingVertical: 6 },
-  text: { color: '#0f0', fontFamily: 'monospace', fontSize: 11 },
+  bar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingBottom: 10,
+    backgroundColor: colors.header,
+  },
+  stat: {
+    backgroundColor: '#24262f',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  value: { color: colors.ok, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  label: { color: '#9aa0ad', fontSize: 9, textTransform: 'uppercase', letterSpacing: 0.5 },
 });

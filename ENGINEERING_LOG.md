@@ -142,3 +142,45 @@ Entries are appended in order and not rewritten afterwards.
 - On iOS, a programmatic `scrollTo` during momentum may stop the fling.
 - An alternative to try on native: `maintainVisibleContentPosition`, which does this
   adjustment on the UI thread.
+
+## 5. Live updates, prepend, and a UI pass
+
+**Live updates**
+- `useLiveUpdates`: `setInterval` every 50 ms calls `store.updateRandom()`. No React state
+  is involved, so only the subscribed row (if mounted) re-renders.
+- Random updates almost never hit a mounted row: 100 updates in 5 s hit 0 of the ~8
+  mounted rows, which is about what you'd expect (8/50k). So I added `store.update(id)` and
+  tested the case that matters directly:
+  - 20 updates on mounted rows in 1 s: **exactly 20 row re-renders**, 1 new mount, and 8
+    list renders. The list renders come from updates that changed a row's height, so the
+    spacers had to be recalculated. List renders don't re-render rows (`memo` + stable props).
+- Height changes from updates go through the normal `onLayout` → anchoring path.
+
+**Prepend 100**
+- `LayoutModel` handles the order change: it remembers the anchor row's id, rebuilds the
+  tree, and reports `dy` = how far that row moved (the sum of the 100 new estimates).
+- The list adds `dy` to `scrollY` and recomputes the window in the same render. The actual
+  `scrollTo` happens in `useLayoutEffect`, after the bigger spacer is committed. Scrolling
+  before the commit would show the wrong content for a frame.
+- At the top (`scrollY <= 1`) there's no anchoring, so the new items become visible.
+- Results on web (position of the first visible row, before → after):
+  - 150k px: `#539 -44.5 → -44.5`
+  - 6 more trials at 0.9M–3.1M px, 3 with live updates on and 3 off: max 1 px difference
+  - At the top: first row changes to the new item, `scrollTop` stays 0
+- **Unexplained:** in two earlier runs (at ~300k and 900k px) the visible row moved by
+  ~535–561 px after a prepend. I couldn't reproduce it in the 7 runs above. Those runs
+  happened while the page was also being clicked manually, which is a possible cause but
+  not proven. To recheck on a phone.
+
+**Also seen**
+- Setting `scrollTop` to 300000 once ended at 279652 after anchor corrections, which is a
+  ~20k px difference. Most jumps land within ~400 px. Not investigated yet, but it matters for
+  jump-to-index.
+- One fresh load showed the list at `scrollTop 348` instead of 0. A second fresh load
+  stayed at 0 for 2 s. Probably the browser restoring scroll on reload; not investigated.
+
+**UI pass (requested)**
+- Card-style rows, a dark header with buttons (+100 on top, live updates toggle), and the
+  debug counters as small stat chips. Visual design isn't assessed, but the counters are
+  easier to read in the screen recording.
+- The row now measures an outer `View` (which includes the card margin), not the `Pressable`.

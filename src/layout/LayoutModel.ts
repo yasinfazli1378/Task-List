@@ -1,7 +1,8 @@
 import { ItemStore } from '../store/ItemStore';
 import { FenwickTree } from './FenwickTree';
 
-type Listener = () => void;
+/** 'layout': heights changed. 'order': items were inserted (see lastOrderShift). */
+type Listener = (kind: 'layout' | 'order') => void;
 type ShiftListener = (dy: number) => void;
 
 /** Rows measured before the first estimate calibration. */
@@ -28,6 +29,14 @@ export class LayoutModel {
   /** Index of the first visible row. Set by the list on scroll. */
   anchorIndex = 0;
 
+  /**
+   * After an order change: how far the anchor row moved down (px) and its new index.
+   * The list decides whether to follow it (away from the top) or not (at the top).
+   */
+  lastOrderShift = { dy: 0, anchorIndex: 0 };
+
+  private order: readonly number[] = [];
+
   // Estimate = a + b * sentences (+ extra when expanded). Starting guesses, refined by calibrate().
   private a = 70;
   private b = 40;
@@ -36,10 +45,18 @@ export class LayoutModel {
 
   constructor(private store: ItemStore) {
     this.rebuild();
-    store.subscribeOrder(() => {
-      this.rebuild();
-      this.emit();
-    });
+    store.subscribeOrder(() => this.onOrderChange());
+  }
+
+  /** Prepend: rebuild the tree and work out where the anchor row went. */
+  private onOrderChange(): void {
+    const anchorId = this.order[this.anchorIndex];
+    const before = this.offsetOf(this.anchorIndex);
+    this.rebuild();
+    const newIndex = this.indexById.get(anchorId) ?? 0;
+    this.lastOrderShift = { dy: this.offsetOf(newIndex) - before, anchorIndex: newIndex };
+    this.anchorIndex = newIndex;
+    this.emit('order');
   }
 
   // ---- queries ----
@@ -108,13 +125,14 @@ export class LayoutModel {
     this.frame = requestAnimationFrame(() => {
       this.frame = null;
       if (!this.calibrated && this.measured.size >= CALIBRATION_SAMPLES) this.calibrate();
-      this.emit();
+      this.emit('layout');
     });
   }
 
   /** O(n). Runs at startup, after calibration, and after a prepend. */
   private rebuild(): void {
     const order = this.store.getOrder();
+    this.order = order;
     const heights = new Float64Array(order.length);
     this.indexById.clear();
     for (let i = 0; i < order.length; i++) {
@@ -150,7 +168,7 @@ export class LayoutModel {
     if (dy !== 0) this.shiftListener?.(dy);
   }
 
-  private emit(): void {
-    this.listeners.forEach((l) => l());
+  private emit(kind: 'layout' | 'order'): void {
+    this.listeners.forEach((l) => l(kind));
   }
 }

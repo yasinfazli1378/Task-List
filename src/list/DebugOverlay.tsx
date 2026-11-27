@@ -22,7 +22,8 @@ export function DebugOverlay({ store, layout }: { store: ItemStore; layout: Layo
     return () => clearInterval(t);
   }, []);
 
-  const reRenders = stats.rowRenders - stats.mountsTotal;
+  // Re-renders, anchor fixes, list renders and last jump are still counted in `stats`
+  // (readable from the dev console via globalThis.__vl), just not shown here.
   return (
     <View style={styles.bar} pointerEvents="none">
       <Stat label="mounted" value={`${stats.mounted} / max ${stats.maxMounted}`} />
@@ -30,15 +31,6 @@ export function DebugOverlay({ store, layout }: { store: ItemStore; layout: Layo
       <Stat label="items" value={store.length.toLocaleString()} />
       <Stat label="measured" value={layout.measuredCount} />
       <Stat label="updates (on screen)" value={`${stats.updates} (${stats.updatesMounted})`} />
-      <Stat label="row re-renders" value={reRenders} />
-      <Stat label="anchor fixes" value={stats.anchorCorrections} />
-      <Stat label="list renders" value={stats.listRenders} />
-      {stats.lastJump && (
-        <Stat
-          label="last jump"
-          value={`#${stats.lastJump.index} · ${stats.lastJump.tries} retries · ${stats.lastJump.ms} ms · ±${stats.lastJump.error}px`}
-        />
-      )}
     </View>
   );
 }

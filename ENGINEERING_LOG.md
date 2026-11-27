@@ -55,3 +55,47 @@ Entries are appended in order and not rewritten afterwards.
 **Open risk**
 - `set` applies deltas, so floating-point error can build up over many updates. Not seen
   in tests (6-digit precision held). If it shows up, rebuilding the tree occasionally would fix it.
+
+## 3. LayoutModel + first VirtualList (no scroll anchoring yet)
+
+**Done**
+- `LayoutModel`: measured heights (by id) + estimates `a + b * sentences` in the Fenwick
+  tree. `onLayout` measurements are batched and applied once per `requestAnimationFrame`.
+- Estimate calibration: after the first 12 measured rows, a least-squares fit of
+  height vs sentence count re-estimates all unmeasured rows. This runs while the user is at
+  the top, so nothing visible moves. Total height went from a guess to ~5.81M px (~116 px/row on web).
+- `computeWindow`: visible rows + one screen of overscan each side, hard cap of 100.
+  Visible rows always win when trimming. 5 tests, including 50k rows of 1 px.
+- `VirtualList`: top spacer, rows in normal flow (keyed by id), bottom spacer. `setRange`
+  bails out when the range didn't change, so most scroll events don't render.
+- Debug overlay: mounted count comes from row effects (real mounts), not from the range.
+
+**Decision: off-screen updates don't touch layout**
+- I first planned to invalidate a row's cached height when its item changes. But
+  changing the height of an unmounted row *above* the viewport changes the top spacer and
+  moves the visible content. With 20 updates/sec that would be constant jitter.
+- Instead, an unmounted row keeps its old height. Every mount triggers `onLayout`, so it
+  gets re-measured when it comes back anyway. I removed nothing yet; `subscribeChanges` in the
+  store is currently unused.
+
+**Checks on web** (scripted, by setting `scrollTop` on the ScrollView's div)
+- Jumps to 5k, 50k, 1M, 2.9M, 5M px and the end: max mounted **23**, row renders ≈
+  mounts (182 renders / 178 measured), so mounted rows weren't re-rendered by scrolling.
+- Expanding row #2: height 130 → 254 px, **1** row render. Collapsing: +3 renders, likely
+  the 2 extra rows mounted because more fit on screen (not verified).
+
+**Problem found: content jumps when scrolling up into unmeasured rows**
+- Test: start at an unvisited offset, scroll up 150 px × 25 steps, and track where the
+  previous top row ends up vs where it should be.
+  - Browser scroll anchoring off (`overflow-anchor: none`): total **4068 px** of
+    unexpected movement, max **875 px** in one step.
+  - Browser anchoring on (default): total **114 px**, max **57 px**. The browser
+    adjusted `scrollTop` itself in 23 of 25 steps.
+- Why: rows mounting above get their real height, which differs from the estimate, so
+  everything below moves. Scrolling down doesn't have this problem because the changes are below.
+- Important: **the browser hides this problem, but native has no CSS scroll anchoring.** On a
+  phone it would look like the "off" case. So web with default settings is misleading here.
+- Next: implement my own anchoring (or try `maintainVisibleContentPosition` on native), and
+  test web with browser anchoring disabled so it behaves like native.
+- Note: I clicked in the page a few times during these runs, which may have added noise.
+- Not tested on a phone yet.

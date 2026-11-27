@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import {
+  Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import {
   LayoutChangeEvent,
   NativeScrollEvent,
@@ -19,9 +28,26 @@ const MAX_MOUNTED = 100;
 /** Within this distance of the top, a prepend shows the new items instead of anchoring. */
 const AT_TOP_PX = 1;
 
+/** Frames without any layout activity before a jump is checked. */
+const JUMP_QUIET_FRAMES = 3;
+const JUMP_MAX_TRIES = 5;
+
+export interface VirtualListHandle {
+  scrollToIndex(index: number): void;
+}
+
 interface Props {
   store: ItemStore;
   layout: LayoutModel;
+  ref?: Ref<VirtualListHandle>;
+}
+
+interface Jump {
+  id: number;
+  index: number;
+  tries: number;
+  quiet: number;
+  start: number;
 }
 
 /**
@@ -30,12 +56,15 @@ interface Props {
  * Rows in flow means an expanding row pushes the rows below it natively; only the spacers
  * depend on estimates.
  */
-export function VirtualList({ store, layout }: Props) {
+export function VirtualList({ store, layout, ref }: Props) {
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollY = useRef(0);
   const viewportH = useRef(0);
   const pendingShift = useRef(0);
   const scrollAfterCommit = useRef(false);
+  const jump = useRef<Jump | null>(null);
+  /** Bumped on every layout change or anchor correction; lets a jump detect "settled". */
+  const activity = useRef(0);
   const [range, setRange] = useState<Range>({ first: 0, last: -1 });
   // Re-render when layout changes (measurements, prepend) so spacers are recomputed.
   const [, forceRender] = useReducer((x: number) => x + 1, 0);
@@ -57,6 +86,7 @@ export function VirtualList({ store, layout }: Props) {
   useEffect(
     () =>
       layout.subscribe((kind) => {
+        activity.current++;
         if (kind === 'order') {
           // Prepend. Away from the top, follow the anchor row so the visible content stays
           // put. At the top, stay at 0 so the new items become visible.
@@ -89,6 +119,7 @@ export function VirtualList({ store, layout }: Props) {
   // which on web still runs before the browser paints).
   useEffect(() => {
     layout.setShiftListener((dy) => {
+      activity.current++;
       if (pendingShift.current === 0) {
         queueMicrotask(() => {
           const shift = pendingShift.current;
@@ -112,6 +143,78 @@ export function VirtualList({ store, layout }: Props) {
     const node = (scrollRef.current as any)?.getScrollableNode?.() as HTMLElement | undefined;
     if (node) node.style.overflowAnchor = 'none';
   }, []);
+
+  // ---- jump to index ----
+  // The target may never have been rendered, so its offset is an estimate. Plan:
+  // 1. scroll to the estimate and make the target the anchor row;
+  // 2. rows around it mount and measure; rows above it changing height are compensated by
+  //    the normal anchoring, so the target stays at the top of the viewport;
+  // 3. once nothing has changed for a few frames, compare scroll position with the target's
+  //    (now better) offset and re-scroll if needed, up to JUMP_MAX_TRIES times.
+
+  /** Scroll position that shows `index` at the top, clamped so we don't scroll past the end. */
+  const targetY = useCallback(
+    (index: number) =>
+      Math.max(0, Math.min(layout.offsetOf(index), layout.totalHeight - viewportH.current)),
+    [layout],
+  );
+
+  const goToJumpTarget = useCallback(() => {
+    const j = jump.current;
+    if (!j) return;
+    j.index = layout.indexOfId(j.id) ?? j.index; // the target may have moved (prepend)
+    scrollY.current = targetY(j.index);
+    stats.scrollY = scrollY.current;
+    layout.anchorIndex = j.index;
+    scrollAfterCommit.current = true;
+    forceRender(); // make sure a commit (and the layout effect's scrollTo) happens
+    updateRange();
+  }, [layout, targetY, updateRange]);
+
+  const settleJump = useCallback(() => {
+    let lastActivity = activity.current;
+    const tick = () => {
+      const j = jump.current;
+      if (!j) return;
+      if (activity.current !== lastActivity) {
+        lastActivity = activity.current;
+        j.quiet = 0;
+      } else if (++j.quiet >= JUMP_QUIET_FRAMES) {
+        const index = layout.indexOfId(j.id) ?? j.index;
+        const error = Math.abs(scrollY.current - targetY(index));
+        if (error <= 1 || j.tries >= JUMP_MAX_TRIES) {
+          stats.lastJump = {
+            index,
+            tries: j.tries,
+            ms: Math.round(performance.now() - j.start),
+            error: Math.round(error),
+          };
+          jump.current = null;
+          return;
+        }
+        j.tries++;
+        j.quiet = 0;
+        goToJumpTarget();
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, [layout, targetY, goToJumpTarget]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToIndex(index: number) {
+        if (layout.count === 0) return;
+        const i = Math.max(0, Math.min(Math.floor(index), layout.count - 1));
+        const already = jump.current !== null;
+        jump.current = { id: store.idAt(i), index: i, tries: 0, quiet: 0, start: performance.now() };
+        goToJumpTarget();
+        if (!already) settleJump();
+      },
+    }),
+    [layout, store, goToJumpTarget, settleJump],
+  );
 
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {

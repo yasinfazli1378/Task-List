@@ -20,4 +20,6 @@ export const stats = {
   /** Live updates applied, and how many of them hit a mounted row. */
   updates: 0,
   updatesMounted: 0,
+  /** Result of the last jump-to-index: re-scroll attempts, time to settle, final error (px). */
+  lastJump: null as null | { index: number; tries: number; ms: number; error: number },
 };

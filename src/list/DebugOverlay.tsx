@@ -33,6 +33,12 @@ export function DebugOverlay({ store, layout }: { store: ItemStore; layout: Layo
       <Stat label="row re-renders" value={reRenders} />
       <Stat label="anchor fixes" value={stats.anchorCorrections} />
       <Stat label="list renders" value={stats.listRenders} />
+      {stats.lastJump && (
+        <Stat
+          label="last jump"
+          value={`#${stats.lastJump.index} · ${stats.lastJump.tries} retries · ${stats.lastJump.ms} ms · ±${stats.lastJump.error}px`}
+        />
+      )}
     </View>
   );
 }

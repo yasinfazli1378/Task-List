@@ -184,3 +184,36 @@ Entries are appended in order and not rewritten afterwards.
   debug counters as small stat chips. Visual design isn't assessed, but the counters are
   easier to read in the screen recording.
 - The row now measures an outer `View` (which includes the card margin), not the `Pressable`.
+
+## 6. Jump to index
+
+**Approach**
+- `VirtualList` exposes `scrollToIndex(index)` through `useImperativeHandle`.
+- Scroll to the target's estimated offset and set `anchorIndex` to the target row. Rows
+  above it that mount and measure then go through the normal anchoring, so the target
+  stays at the top while estimates are replaced by real heights.
+- A settle loop (`requestAnimationFrame`) waits until there has been no layout activity for
+  3 frames, then compares `scrollY` with the target's current offset. If they're more than
+  1 px apart it re-scrolls, up to 5 times.
+- The target is tracked by id, so a prepend during a jump doesn't send it to the wrong row.
+- Near the end of the list the scroll position is clamped. The target is visible, but not at the top.
+- Toolbar: index input + Jump, and a Random button (useful for the recording).
+
+**Results on web**
+- Fixed set: 49999 (right after startup, 13 rows measured), 25000, 123, 37777, 0, 49990, 1,
+  and 5000 after a prepend. All targets visible. Top offset within 1 px, except the last
+  rows, which can't reach the top (49999 at 384 px). 0–2 retries, 77–516 ms to settle.
+- 30 random jumps: **all 30 targets visible**, retries max 2 (avg 0.5), settle time
+  median **138 ms**, max **243 ms**, final error max 1 px, max mounted 11.
+
+**Explains an earlier observation (section 5)**
+- Setting `scrollTop` to 300k once ended ~20k px away. Likely cause: with a narrow viewport
+  only 8 rows mount at startup, below the 12-row calibration threshold. So calibration ran
+  *after* the first jump, rebuilt every estimate, and the anchor correction moved the scroll
+  position by the difference. That's the intended behaviour (content stays in place), just
+  surprising. The first jump in this section (to 49999) needed 2 retries, which fits.
+
+**Limits**
+- The settle loop doesn't detect the user scrolling during a jump. It could pull the user
+  back for up to ~250 ms. Not handled.
+- All of this is web-only so far.

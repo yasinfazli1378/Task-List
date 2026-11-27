@@ -1,12 +1,12 @@
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { LayoutModel } from './src/layout/LayoutModel';
 import { DebugOverlay } from './src/list/DebugOverlay';
 import { stats } from './src/list/stats';
 import { Toolbar } from './src/list/Toolbar';
 import { useLiveUpdates } from './src/list/useLiveUpdates';
-import { VirtualList } from './src/list/VirtualList';
+import { VirtualList, VirtualListHandle } from './src/list/VirtualList';
 import { ItemStore } from './src/store/ItemStore';
 import { colors } from './src/theme';
 
@@ -24,16 +24,27 @@ export default function App() {
   const [liveUpdates, setLiveUpdates] = useState(true);
   useLiveUpdates(store, liveUpdates);
 
+  const listRef = useRef<VirtualListHandle>(null);
+  if (__DEV__) (globalThis as any).__vl.list = listRef;
+
   const prepend = useCallback(() => store.prepend(PREPEND_COUNT), []);
   const toggleUpdates = useCallback(() => setLiveUpdates((v) => !v), []);
+  const jump = useCallback((index: number) => listRef.current?.scrollToIndex(index), []);
+  const itemCount = useCallback(() => store.length, []);
 
   return (
     <View style={styles.container}>
       <View style={styles.top}>
-        <Toolbar onPrepend={prepend} liveUpdates={liveUpdates} onToggleUpdates={toggleUpdates} />
+        <Toolbar
+          onPrepend={prepend}
+          liveUpdates={liveUpdates}
+          onToggleUpdates={toggleUpdates}
+          onJump={jump}
+          itemCount={itemCount}
+        />
         <DebugOverlay store={store} layout={layout} />
       </View>
-      <VirtualList store={store} layout={layout} />
+      <VirtualList ref={listRef} store={store} layout={layout} />
       <StatusBar style="light" />
     </View>
   );

@@ -20,6 +20,12 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "0d4efae6-c3b8-43e9-824f-d69e11c470ea"
+      }
+    },
+    "owner": "yasinfazli"
   }
 }

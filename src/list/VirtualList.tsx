@@ -3,7 +3,9 @@ import {
   LayoutChangeEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Platform,
   ScrollView,
+  ScrollViewInstance,
   StyleSheet,
   View,
 } from 'react-native';
@@ -27,8 +29,10 @@ interface Props {
  * depend on estimates.
  */
 export function VirtualList({ store, layout }: Props) {
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollY = useRef(0);
   const viewportH = useRef(0);
+  const pendingShift = useRef(0);
   const [range, setRange] = useState<Range>({ first: 0, last: -1 });
   // Re-render when layout changes (measurements, prepend) so spacers are recomputed.
   const [, forceRender] = useReducer((x: number) => x + 1, 0);
@@ -56,13 +60,44 @@ export function VirtualList({ store, layout }: Props) {
     [layout, updateRange],
   );
 
+  // Scroll anchoring: rows above the first visible row changed height, so the visible
+  // content moved by dy. Scroll by the same amount to put it back. Several rows usually
+  // measure in the same layout pass, so the deltas are summed and applied once (microtask,
+  // which on web still runs before the browser paints).
+  useEffect(() => {
+    layout.setShiftListener((dy) => {
+      if (pendingShift.current === 0) {
+        queueMicrotask(() => {
+          const shift = pendingShift.current;
+          pendingShift.current = 0;
+          if (shift === 0) return;
+          scrollY.current += shift;
+          stats.scrollY = scrollY.current;
+          stats.anchorCorrections++;
+          scrollRef.current?.scrollTo({ y: scrollY.current, animated: false });
+        });
+      }
+      pendingShift.current += dy;
+    });
+    return () => layout.setShiftListener(null);
+  }, [layout]);
+
+  // Web only: the browser has its own CSS scroll anchoring, which hid the jump problem
+  // (see log, section 3). Native has nothing like it, so turn it off to test our own anchoring.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const node = (scrollRef.current as any)?.getScrollableNode?.() as HTMLElement | undefined;
+    if (node) node.style.overflowAnchor = 'none';
+  }, []);
+
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollY.current = e.nativeEvent.contentOffset.y;
       stats.scrollY = scrollY.current;
+      layout.anchorIndex = layout.indexAt(scrollY.current);
       updateRange();
     },
-    [updateRange],
+    [layout, updateRange],
   );
 
   const onLayout = useCallback(
@@ -83,6 +118,7 @@ export function VirtualList({ store, layout }: Props) {
 
   return (
     <ScrollView
+      ref={scrollRef}
       style={styles.scroll}
       onScroll={onScroll}
       onLayout={onLayout}

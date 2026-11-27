@@ -11,4 +11,6 @@ export const stats = {
   first: 0,
   last: -1,
   scrollY: 0,
+  /** Scroll corrections applied by our anchoring. */
+  anchorCorrections: 0,
 };

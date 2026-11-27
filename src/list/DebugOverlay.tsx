@@ -22,7 +22,8 @@ export function DebugOverlay({ store, layout }: { store: ItemStore; layout: Layo
         {store.length} · measured {layout.measuredCount}
       </Text>
       <Text style={styles.text}>
-        renders: list {stats.listRenders} · rows {stats.rowRenders}
+        renders: list {stats.listRenders} · rows {stats.rowRenders} · anchor fixes{' '}
+        {stats.anchorCorrections}
       </Text>
     </View>
   );

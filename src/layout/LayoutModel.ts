@@ -2,6 +2,7 @@ import { ItemStore } from '../store/ItemStore';
 import { FenwickTree } from './FenwickTree';
 
 type Listener = () => void;
+type ShiftListener = (dy: number) => void;
 
 /** Rows measured before the first estimate calibration. */
 const CALIBRATION_SAMPLES = 12;
@@ -11,16 +12,21 @@ const CALIBRATION_SAMPLES = 12;
  * - measured heights (cached by id, so they survive prepends), and
  * - estimates for rows that were never mounted: a + b * sentences.
  *
- * Measurements arrive from onLayout one by one; they are batched and applied once per
- * frame, then listeners (the list) re-render once.
+ * Measurements are applied to the tree immediately (O(log n)). If a row *above the anchor*
+ * changes height, the content the user is looking at has moved by that delta, so the shift
+ * listener is told right away and can correct the scroll position before the next paint.
+ * Re-rendering the list (spacers) is batched to once per frame.
  */
 export class LayoutModel {
   private tree!: FenwickTree;
   private measured = new Map<number, number>();
   private indexById = new Map<number, number>();
-  private pending = new Map<number, number>();
   private listeners = new Set<Listener>();
+  private shiftListener: ShiftListener | null = null;
   private frame: number | null = null;
+
+  /** Index of the first visible row. Set by the list on scroll. */
+  anchorIndex = 0;
 
   // Estimate = a + b * sentences (+ extra when expanded). Starting guesses, refined by calibrate().
   private a = 70;
@@ -74,31 +80,20 @@ export class LayoutModel {
   // ---- measurement ----
 
   setMeasured(id: number, height: number): void {
-    this.pending.set(id, height);
-    if (this.frame === null) {
-      this.frame = requestAnimationFrame(() => this.flush());
-    }
+    this.measured.set(id, height);
+    const index = this.indexById.get(id);
+    if (index === undefined) return;
+    const old = this.tree.get(index);
+    if (old === height) return;
+
+    this.tree.set(index, height);
+    if (index < this.anchorIndex) this.shiftListener?.(height - old);
+    this.scheduleEmit();
   }
 
-  /** Applies all measurements received since the last frame. Public for tests. */
-  flush(): void {
-    this.frame = null;
-    let changed = false;
-    this.pending.forEach((h, id) => {
-      this.measured.set(id, h);
-      const index = this.indexById.get(id);
-      if (index !== undefined && this.tree.get(index) !== h) {
-        this.tree.set(index, h);
-        changed = true;
-      }
-    });
-    this.pending.clear();
-
-    if (!this.calibrated && this.measured.size >= CALIBRATION_SAMPLES) {
-      this.calibrate();
-      changed = true;
-    }
-    if (changed) this.emit();
+  /** Called with the pixel delta whenever content above the anchor changes height. */
+  setShiftListener(listener: ShiftListener | null): void {
+    this.shiftListener = listener;
   }
 
   subscribe(listener: Listener): () => void {
@@ -107,6 +102,15 @@ export class LayoutModel {
   }
 
   // ---- internals ----
+
+  private scheduleEmit(): void {
+    if (this.frame !== null) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null;
+      if (!this.calibrated && this.measured.size >= CALIBRATION_SAMPLES) this.calibrate();
+      this.emit();
+    });
+  }
 
   /** O(n). Runs at startup, after calibration, and after a prepend. */
   private rebuild(): void {
@@ -123,8 +127,8 @@ export class LayoutModel {
 
   /**
    * Fits estimate = a + b * sentences to the collapsed rows measured so far (least squares)
-   * and re-estimates every unmeasured row. Runs once, right after the first screen is
-   * measured: the user is at the top, so changing heights of rows below doesn't move anything visible.
+   * and re-estimates every unmeasured row. Usually runs right after the first screen is
+   * measured. If unmeasured rows above the anchor change, the anchor is kept in place.
    */
   private calibrate(): void {
     this.calibrated = true;
@@ -139,7 +143,11 @@ export class LayoutModel {
     // Clamp: a tiny sample can produce a nonsense fit (e.g. negative slope).
     this.b = Math.max(0, (n * sxy - sx * sy) / denom);
     this.a = Math.max(20, (sy - this.b * sx) / n);
+
+    const anchorBefore = this.offsetOf(this.anchorIndex);
     this.rebuild();
+    const dy = this.offsetOf(this.anchorIndex) - anchorBefore;
+    if (dy !== 0) this.shiftListener?.(dy);
   }
 
   private emit(): void {

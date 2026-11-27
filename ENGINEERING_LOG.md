@@ -99,3 +99,46 @@ Entries are appended in order and not rewritten afterwards.
   test web with browser anchoring disabled so it behaves like native.
 - Note: I clicked in the page a few times during these runs, which may have added noise.
 - Not tested on a phone yet.
+
+## 4. Scroll anchoring
+
+**Approach**
+- The list records the first visible row index (`anchorIndex`) on every scroll event.
+- `setMeasured` now updates the tree immediately instead of once per frame. If the row is
+  above the anchor, the visible content has just moved by `newHeight - oldHeight`, so the
+  list scrolls by the same amount.
+- Deltas from one layout pass are summed and applied in a single `scrollTo` via
+  `queueMicrotask`. On web, `onLayout` comes from a ResizeObserver, which runs after layout
+  but before paint, so the correction lands in the same frame and the jump is never painted.
+- Only the re-render (spacers) is still batched per frame.
+- Rows at or below the anchor don't trigger corrections, so expanding a visible row pushes
+  the content below it, as expected.
+- Web: browser scroll anchoring is now turned off (`overflow-anchor: none`), so web tests
+  our anchoring instead of the browser's.
+
+**Result on web** (same scroll-up test as section 3, browser anchoring off)
+
+| Start offset | Step | Total unexpected movement | Max in one step |
+|---|---|---|---|
+| 3.5M px | 150 px | 5 px | 1 px |
+| 1.5M px | 150 px | 5 px | 1 px |
+| 4.5M px | 600 px | 6 px | 1 px |
+
+- Before (section 3, anchoring off): 4068 px total, 875 px max. The 1 px left over is
+  probably rounding (`scrollTop` vs fractional heights). Not investigated.
+- 143 corrections during the three runs.
+
+**Side note**
+- Total estimated height was 8.52M px in this session vs 5.81M before. The browser pane
+  was narrower this time, so text wrapped more and calibration produced larger estimates.
+  Estimates depend on width, and calibration only runs once, so a rotation or resize would
+  make estimates wrong (still corrected by measurement + anchoring).
+
+**Known risks, not tested yet**
+- On native, `onLayout` arrives asynchronously after the frame is drawn, so the jump may be
+  visible for a frame or two before the correction.
+- `scrollTo` uses the JS-side `scrollY`, which on native lags behind the real position
+  during a fast scroll. Scrolling to `stale + delta` could pull the list backwards.
+- On iOS, a programmatic `scrollTo` during momentum may stop the fling.
+- An alternative to try on native: `maintainVisibleContentPosition`, which does this
+  adjustment on the UI thread.
